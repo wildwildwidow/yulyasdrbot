@@ -1,0 +1,36 @@
+PETEK TRACKER 6.26 — QA REPORT
+==============================
+
+ПРОВЕРКИ
+--------
+- python -m py_compile bot.py deadchaps_client.py deadchaps_budget.py: PASS.
+- python -m compileall -q .: PASS.
+- pytest -q: 21 passed.
+- DeadChaps client tests use httpx.MockTransport; production API is not called.
+- Проверены X-API-Key, документированный /me endpoint, scope_denied,
+  Retry-After, protected-профиль, сохранение доступной custom-статистики и
+  остановка запросов локальным квотным guard.
+- Существующие тесты 6.21/6.25 проходят без изменений производственной SQLite.
+
+РЕАЛИЗОВАНО
+-----------
+- Официальный DeadChaps API client: /me, /players/{steam_id},
+  /players/{steam_id}/matches, /matches/{match_id}.
+- Telegram /deadchaps: тариф/scopes/остаток квоты, профиль, ранг, ладдер,
+  режимная статистика и последние матчи при наличии соответствующих scopes.
+- Защита приватности protected, обработка API ошибок и rate limit.
+- SQLite quota guard с Basic-tier conservative defaults.
+
+НЕ ПРОВЕРЕНО В PRODUCTION
+------------------------
+- Реальный DEADCHAPS_API_KEY, тариф и фактические scopes пользователя.
+- Доступность API из Railway и фактические ответы профиля ПЕТЕК.
+- lobby.read, winchance.read, drafts.write: нет подтверждения scopes и
+  не включены UI/автоматические запросы этих функций в этой сборке.
+- Telegram/Discord/Steam/Groq/Deadlock production connectivity.
+
+ВАЖНО
+-----
+Тесты доказывают локальную работу кода с mock-ответами, но не production-доступ.
+После деплоя нужно выполнить /deadchaps и по его результату включить доступные
+расширенные функции. Не передавайте API-ключ в чат и не добавляйте его в ZIP.

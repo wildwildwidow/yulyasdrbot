@@ -1,0 +1,54 @@
+PETEK TRACKER 6.25 ULTIMATE — ОБНОВЛЕНИЕ RAILWAY
+================================================
+
+ПЕРЕД DEPLOY
+------------
+1. Создайте snapshot/backup Railway Volume.
+2. Сохраните текущий deployment/commit для отката.
+3. Обновите существующий GitHub-репозиторий содержимым архива.
+4. Оставьте прежний Railway Volume и прежний DATABASE_PATH.
+5. Не удаляйте и не переименовывайте действующие ключи/переменные.
+
+ПЕРЕМЕННЫЕ: ИЗМЕНИТЬ/ДОБАВИТЬ
+-----------------------------
+Рекомендуемые значения для оперативности и стабильности:
+
+POLL_SECONDS=180
+HISTORY_MIN_INTERVAL_SECONDS=60
+RECENT_FETCH_POLL_SECONDS=12
+LIVE_POLL_SECONDS=15
+ACTIVE_FALLBACK_POLL_SECONDS=45
+STEAM_POLL_SECONDS=45
+AI_REPLY_COOLDOWN=2
+AI_MAX_REPLY_TOKENS=1800
+TIMEZONE=Europe/Moscow
+REPORT_TIMEZONE=Europe/Moscow
+REPORT_SLOTS=17:00,21:00,23:59
+
+Существующие значения LIVE_QUERY_TABLE, ACTIVE_CHECK_MAX_AGE,
+AI_MAX_REPLY_TOKENS, BOT_TOKEN, DATABASE_PATH, GROQ_API_KEY, GROQ_MODEL,
+DEADCHAPS_API_KEY, DISCORD_BOT_TOKEN, DISCORD_USER_ID, STEAM_API_KEY,
+STEAM_ID64 и остальные не переименовывать. Значения секретов не копировать
+в GitHub, .env.example, логи или сообщения.
+
+DEADCHAPS
+---------
+Лимит владельца: 2 000 запросов за 24 часа и 30 за 60 секунд. В 6.25 ключ
+сохранён, но HTTP-клиент DeadChaps не реализован без подтверждённого API
+контракта. Не считать эти лимиты активно контролируемыми этой сборкой.
+Для завершения интеграции нужен официальный OpenAPI/Swagger или точный
+текст документации от владельца API. Не отправляйте API key в чат.
+
+ПОСЛЕ DEPLOY
+------------
+1. Проверьте /start, /matches, /status, /ai, /report.
+2. В группе проверьте @упоминание и reply на сообщение бота.
+3. Проверьте, что обычные сообщения группы не вызывают ответ.
+4. Убедитесь, что сохранились история матчей, настройки и report queue.
+5. Проверьте отчёты 17:00, 21:00 и 23:59 по Москве.
+6. Сверьте Railway logs на ошибки API/Telegram/Discord.
+
+ОТКАТ
+-----
+Верните предыдущий commit/deployment, сохранив тот же Railway Volume. Не
+заменяйте текущую базу пустой копией и не удаляйте SQLite.

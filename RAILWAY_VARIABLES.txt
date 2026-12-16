@@ -1,0 +1,125 @@
+PETEK TRACKER 6.24 PREMIUM — ПЕРЕМЕННЫЕ RAILWAY (полный список)
+
+Не удаляйте уже существующие переменные. Не отправляйте токены в чат и не добавляйте их в GitHub.
+
+ОБЯЗАТЕЛЬНЫЕ:
+BOT_TOKEN — токен Telegram-бота.
+
+ОПЦИОНАЛЬНО, НО РЕКОМЕНДУЕТСЯ:
+GROQ_API_KEY — ключ Groq для разговорного ИИ, анализа изображений и AI-комментариев. Без него базовые команды, мониторинг и детерминированный разбор продолжают работать.
+
+DISCORD:
+DISCORD_BOT_TOKEN — токен Discord-бота.
+DISCORD_USER_ID=634943723062558730
+DISCORD_GUILD_ID — необязательно, ID конкретного Discord-сервера, если нужно ограничить наблюдение им.
+
+DEADLOCK:
+DEADLOCK_ACCOUNT_ID=1139961687
+DEADLOCK_API_KEY — настоятельно рекомендуется для более надёжного live-потока и очереди API.
+STEAM_ID64=76561199100227415
+STEAM_API_KEY — необязателен; нужен для публичного Steam Presence.
+TIMEZONE=Europe/Moscow
+DATABASE_PATH=/data/petek_tracker.sqlite3
+GROQ_MODEL=openai/gpt-oss-120b
+
+РЕКОМЕНДУЕМЫЕ ИНТЕРВАЛЫ:
+LIVE_POLL_SECONDS=15
+ACTIVE_FALLBACK_POLL_SECONDS=45
+RECENT_FETCH_POLL_SECONDS=12
+POLL_SECONDS=420
+HISTORY_MIN_INTERVAL_SECONDS=120
+STEAM_POLL_SECONDS=45
+ROAST_MIN_INTERVAL_MINUTES=240
+ROAST_MAX_INTERVAL_MINUTES=360
+LIVE_ROAST_INTERVAL_MINUTES=90
+
+Не ставьте опрос активных матчей ниже 15 секунд без необходимости. Длительный SSE-поток эффективнее частых повторных запросов. Без DEADLOCK_API_KEY повторные открытия live-stream ограничены и выполняются реже, чтобы учитывать upstream spectate quota.
+
+Сохраните существующий Railway Volume /data. Не очищайте SQLite и не удаляйте настройки группы/память.
+
+
+АКТИВНОСТЬ И ПРИВАТНОСТЬ:
+- Музыкальная активность Discord не читается и не сохраняется.
+- Переменная PETEK_EXTENDED_ACTIVITY_CONSENT больше не используется и не нужна.
+- Недавние игры Steam и наблюдаемые игровые сессии используются только для игровой статистики.
+
+# Необязательный ключ Deadlock API. Без него бот использует публичную очередь.
+# DEADLOCK_API_KEY=
+
+
+==================================================
+6.22 — ДОПОЛНИТЕЛЬНЫЕ НЕОБЯЗАТЕЛЬНЫЕ ПЕРЕМЕННЫЕ (можно не задавать)
+Все значения ниже — уже используются по умолчанию. Меняйте только при необходимости.
+ID (Telegram/Steam/Discord), BOT_TOKEN и DATABASE_PATH в 6.22 не менялись.
+
+GAME_KNOWLEDGE_REFRESH_SECONDS=21600
+  Период фонового обновления предметов, способностей, карты, патчей и других assets.
+HERO_CACHE_REFRESH_SECONDS=21600
+  Период обновления соответствия hero_id -> настоящее имя героя.
+DISCORD_NOTIFY_STATUS=true
+  Отправлять изменения online/idle/dnd. Offline/Invisible могут быть неразличимы.
+
+REPORTS_ENABLED=true
+  true — работают отчёты 17:00 / 21:00 / 23:59, прежние циклы 23:55 и 00:10 не запускаются.
+  false — новые отчёты выключаются, снова работают прежние циклы 6.20.
+
+REPORT_TIMEZONE=Europe/Moscow
+  Зона расчёта календарного дня и слотов отчётов (zoneinfo). Не зависит от TZ контейнера.
+
+REPORT_SLOTS=17:00,21:00,23:59
+  Времена отчётов через запятую. Последний слот считается итоговым, предыдущие — промежуточными.
+  Пример на два отчёта: 20:00,23:59
+
+REPORT_SLOT_CATCHUP_MINUTES=180
+  Сколько минут после промежуточного слота ещё можно его отправить (догон после сбоя/деплоя).
+
+REPORT_FINAL_CATCHUP_HOURS=12
+  Сколько часов после итогового слота ещё можно отправить итог за прошлый день.
+
+REPORT_MAX_BACKOFF_SECONDS=1800
+  Максимальная пауза между повторами отправки отчёта при недоступности Telegram.
+
+REPORT_SENDING_STALE_MINUTES=10
+  Если отправка «зависла» дольше, отчёт получает статус «статус неизвестен» и не дублируется автоматически.
+
+MATCH_NOTIFY_MAX_AGE_HOURS=48
+  Матчи старше этого возраста не отправляются карточками: помечаются обработанными, попадают в статистику
+  и один раз упоминаются в сообщении «Восстановление истории».
+
+CANDIDATE_RECONCILE_SECONDS=300
+  Как часто сверять match_id из Ingest, которых ещё нет в истории.
+
+CANDIDATE_MAX_AGE_HOURS=24
+  После этого возраста кандидат считается «старым» в /health (продолжает храниться для диагностики).
+
+SOURCE_STALE_SECONDS=900
+  Через сколько секунд без подтверждения источник в /health показывается как «устарело».
+
+DB_BACKUP_KEEP=3
+  Сколько резервных копий базы (<имя>.bak-6.22 Premium-*) хранить рядом с базой.
+
+ВАЖНО:
+- Не задавайте TZ контейнера «для отчётов»: расписание берётся из REPORT_TIMEZONE.
+- Не отключайте резервное копирование полностью; при нехватке места уменьшите DB_BACKUP_KEEP.
+- Не публикуйте значения токенов и ключей в README, отчётах и логах.
+
+DISCORD DEVELOPER PORTAL (не переменная):
+- PRESENCE INTENT — включить.
+- SERVER MEMBERS INTENT — включить для discord.py member cache и on_presence_update.
+Без этих privileged intents нельзя гарантировать получение полного Presence.
+
+
+6.24: РЕДКИЕ ПОДКОЛЫ
+ROAST_MIN_INTERVAL_MINUTES=240
+ROAST_MAX_INTERVAL_MINUTES=360
+
+DEADCHAPS:
+- DEADCHAPS_API_KEY — существующий ключ DeadChaps, не менять и не передавать в чат.
+- Клиент читает фактические per_minute/per_day из /me и оставляет 20% резерва.
+- SQLite хранит расход, GET-кэш и историю снимков API.
+- Необязательные лимиты-предохранители:
+  DEADCHAPS_DAILY_SOFT_LIMIT=1500
+  DEADCHAPS_DAILY_HARD_LIMIT=2000
+  DEADCHAPS_MINUTE_SOFT_LIMIT=20
+  DEADCHAPS_MINUTE_HARD_LIMIT=30
+DEADCHAPS_SYNC_SECONDS=1800
