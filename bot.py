@@ -36,7 +36,7 @@ logging.basicConfig(
 )
 log = logging.getLogger("petek-tracker")
 
-BOT_VERSION = "7.0 Mini App"
+BOT_VERSION = "7.1 Mini App Stability"
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ACCOUNT_ID = os.getenv("DEADLOCK_ACCOUNT_ID", "1139961687").strip()
 STEAM_ID64 = os.getenv("STEAM_ID64", "76561199100227415").strip()
@@ -7367,7 +7367,7 @@ async def post_init(app: Application):
         app.bot_data["bot_username"] = BOT_USERNAME
         log.exception("Не удалось получить username бота; использую @PetekTrackerBot как резерв")
     try:
-        await app.bot.set_my_commands([
+        commands = [
             BotCommand("start", "Открыть главное меню"),
             BotCommand("miniapp", "Открыть Tracker Mini App"),
             BotCommand("matches", "История матчей"),
@@ -7377,7 +7377,11 @@ async def post_init(app: Application):
             BotCommand("report", "Отчёты"),
             BotCommand("help", "Как пользоваться ботом"),
             BotCommand("setgroup", "Подключить группу"),
-        ])
+        ]
+        from telegram import BotCommandScopeAllPrivateChats, BotCommandScopeAllGroupChats
+        await app.bot.set_my_commands(commands)
+        await app.bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+        await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
     except Exception:
         log.exception("Не удалось обновить меню команд Telegram; продолжаю запуск")
     group_chat_id = get_setting("group_chat_id")
@@ -7432,7 +7436,8 @@ def main():
         .build()
     )
     import miniapp
-    app.add_handler(CommandHandler("miniapp", cmd_miniapp))
+    app.add_handler(CommandHandler("miniapp", cmd_miniapp, block=False))
+    app.add_handler(CommandHandler(["miniup", "app"], cmd_miniapp, block=False))
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("panel", cmd_panel))
     app.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^panel:"))

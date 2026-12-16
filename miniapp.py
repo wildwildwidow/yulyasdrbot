@@ -2,7 +2,7 @@
 import asyncio, hashlib, hmac, json, os, time, sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlsplit
 from aiohttp import web
 import mode_stats
 
@@ -24,15 +24,19 @@ def authenticate(raw, token, now=None):
 
 def url():
     domain=os.getenv('RAILWAY_PUBLIC_DOMAIN','').strip()
-    return os.getenv('MINIAPP_URL','').strip() or ('https://'+domain if domain else '')
+    address = os.getenv('MINIAPP_URL','').strip() or ('https://'+domain if domain else '')
+    parsed = urlsplit(address)
+    return address.rstrip('/') if parsed.scheme == 'https' and parsed.hostname and not parsed.username and not parsed.password else ''
 
 async def command(update, context):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
     address=url()
-    if not address.startswith('https://'):
+    if not address:
         await update.effective_message.reply_text('Mini App: подключи публичный HTTPS-домен Railway.'); return
+    if not context.application.bot_data.get('miniapp_runner'):
+        await update.effective_message.reply_text('Веб-сервер Mini App не запущен. Проверь Deploy Logs Railway.'); return
     if update.effective_chat.type=='private':
-        await update.effective_message.reply_text('🟣 PETEK TRACKER 7.0',reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Открыть Mini App',web_app=WebAppInfo(address))]]))
+        await update.effective_message.reply_text('🟣 PETEK TRACKER 7.1',reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Открыть Mini App',web_app=WebAppInfo(address))]]))
     else:
         me=await context.bot.get_me()
         await update.effective_message.reply_text('Открой Mini App в личке:',reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Открыть',url=f'https://t.me/{me.username}?start=miniapp')]]))
@@ -76,6 +80,15 @@ async def start(app,b):
     from telegram import MenuButtonWebApp, WebAppInfo
     locks={}; slots=asyncio.Semaphore(3); memberships={}
     @web.middleware
+    async def errors(req, handler):
+        try: return await handler(req)
+        except web.HTTPException as exc:
+            if not req.path.startswith("/api/"): raise
+            return web.json_response({"error": {400:"Некорректный запрос",403:"Нет доступа",404:"Данные не найдены"}.get(exc.status,exc.reason)},status=exc.status)
+        except Exception:
+            b.log.exception("Mini App request failed: %s", req.path)
+            return web.json_response({"error":"Ошибка сервера. Повтори запрос или проверь Deploy Logs."},status=500)
+    @web.middleware
     async def guard(req, handler):
         if req.path.startswith('/api/'):
             try: req['uid']=authenticate(req.headers.get('X-Telegram-Init-Data',''),b.BOT_TOKEN)
@@ -95,6 +108,7 @@ async def start(app,b):
         response.headers['Cache-Control']='no-store'; response.headers['X-Content-Type-Options']='nosniff'
         return response
     async def index(req): return web.FileResponse(ROOT/'index.html')
+    async def health(req): return web.json_response({'status':'ok','version':b.BOT_VERSION,'miniapp':True})
     async def data(req):
         mode=req.query.get('mode','ranked'); days=req.query.get('days','0')
         if mode not in mode_stats.MODES or days not in ('0','1','7','30'): raise web.HTTPBadRequest()
@@ -134,7 +148,9 @@ async def start(app,b):
                 b.clear_ai_history(uid)
                 return web.json_response({'answer':'История диалога очищена. Сохранённые заметки не удалены.'})
             messages=[{'role':'system','content':b.AI_SYSTEM_PROMPT+'\nТы игровой аналитик и остроумный тролль. Шути о подтвержденных игровых событиях, не выдумывай факты. Отвечай на свободный текст. Контекст: '+str(knowledge)[:5000]}]+history+[{'role':'user','content':text}]
-            try: answer=await asyncio.wait_for(b.groq_tracker_completion(messages),20)
+            try:
+                answer=await asyncio.wait_for(b.groq_tracker_completion(messages),20)
+                if not isinstance(answer,str) or not answer.strip(): raise ValueError('empty response')
             except Exception:
                 try: answer=await asyncio.wait_for(b.groq_completion(messages),10)
                 except Exception: return web.json_response({'error':'ИИ временно недоступен. Статистика и история работают отдельно.'},status=503)
@@ -157,11 +173,16 @@ async def start(app,b):
             if not isinstance(body,dict) or any(k not in keys or type(v) is not bool for k,v in body.items()): raise web.HTTPBadRequest()
             for k,v in body.items(): b.set_setting('miniapp_notify_'+k,'1' if v else '0')
         return web.json_response({'editable':admin,**{k:b.get_setting('miniapp_notify_'+k)!='0' for k in keys}})
-    server=web.Application(middlewares=[guard],client_max_size=16384)
-    server.add_routes([web.get('/',index),web.get('/api/dashboard',data),web.get('/api/match/{mid}',detail),web.post('/api/chat',chat),web.get('/api/preferences',preferences),web.post('/api/preferences',preferences)])
+    server=web.Application(middlewares=[errors,guard],client_max_size=16384)
+    server.add_routes([web.get('/',index),web.get('/healthz',health),web.get('/miniapp',index),web.get('/api/dashboard',data),web.get('/api/match/{mid}',detail),web.post('/api/chat',chat),web.get('/api/preferences',preferences),web.post('/api/preferences',preferences)])
     server.router.add_static('/static/',ROOT,show_index=False)
-    runner=web.AppRunner(server,access_log=None); await runner.setup(); await web.TCPSite(runner,'0.0.0.0',int(os.getenv('PORT','8080'))).start()
+    runner=web.AppRunner(server,access_log=None); await runner.setup()
+    port=int(os.getenv('PORT','8080'))
+    try: await web.TCPSite(runner,'0.0.0.0',port).start()
+    except Exception:
+        await runner.cleanup(); raise
+    b.log.info('Mini App ready: port=%s public_url_configured=%s',port,bool(url()))
     app.bot_data['miniapp_runner']=runner
     if url().startswith('https://'):
         try: await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text='Tracker',web_app=WebAppInfo(url())))
-        except Exception: b.log.warning('Mini App menu registration failed')
+        except Exception: b.log.exception('Mini App menu registration failed')

@@ -37,3 +37,42 @@ def test_dashboard_pagination(tmp_path):
     assert d['stats']['games']==61 and len(d['matches'])==11 and d['pages']==2
     assert dashboard(b,'ranked',0)['stats']['games']==0
     assert dashboard(b,'all',0,999)['page']==1
+
+def test_url(monkeypatch):
+    from miniapp import url
+    monkeypatch.setenv('RAILWAY_PUBLIC_DOMAIN','example.up.railway.app')
+    monkeypatch.delenv('MINIAPP_URL',raising=False)
+    assert url()=='https://example.up.railway.app'
+    monkeypatch.setenv('MINIAPP_URL','http://example.com')
+    assert url()==''
+
+@pytest.mark.asyncio
+async def test_http_server(monkeypatch):
+    import logging
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from aiohttp import ClientSession
+    from miniapp import start
+    monkeypatch.setenv('PORT','0')
+    monkeypatch.setenv('MINIAPP_URL','https://example.com')
+    app=SimpleNamespace(bot_data={},bot=SimpleNamespace(set_chat_menu_button=AsyncMock()))
+    b=SimpleNamespace(BOT_TOKEN='token',BOT_VERSION='7.1',log=logging.getLogger('test'))
+    import telegram
+    monkeypatch.setattr(telegram,'MenuButtonWebApp',lambda **kw:kw,raising=False)
+    monkeypatch.setattr(telegram,'WebAppInfo',lambda url:url,raising=False)
+    await start(app,b)
+    runner=app.bot_data['miniapp_runner']
+    try:
+        port=runner.addresses[0][1]
+        async with ClientSession() as session:
+            base=f'http://127.0.0.1:{port}'
+            async with session.get(base+'/healthz') as r:
+                assert r.status==200 and (await r.json())['version']=='7.1'
+            async with session.get(base+'/') as r:
+                assert r.status==200 and 'PETEK' in await r.text()
+            async with session.get(base+'/static/app.js') as r:
+                assert r.status==200
+            async with session.get(base+'/api/dashboard') as r:
+                assert r.status==401 and 'error' in await r.json()
+        app.bot.set_chat_menu_button.assert_awaited_once()
+    finally: await runner.cleanup()
