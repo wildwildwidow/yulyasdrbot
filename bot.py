@@ -11,7 +11,7 @@ def kb(rows):
     return {'inline_keyboard':[[{'text':t,'callback_data':v} for t,v in row] for row in rows]}
 def web_button(base,path='/'):
     return {'text':'🎀 Открыть подарок' if path=='/' else '💌 Открытка', 'web_app':{'url':base+path}}
-def reply(): return {'keyboard':[[{'text':MENU},{'text':OPEN}],[{'text':REPEAT}]],'resize_keyboard':True,'is_persistent':True}
+def reply(): return {'remove_keyboard':True}
 def photo_path(i): return i if isinstance(i,Path) else ROOT/'assets/photos'/PHOTO_NAMES[i]
 def card_path(key): return ROOT/'assets/cards'/(key+'.jpg')
 def _screen(key,base='',prefs=(0,1)):
@@ -21,9 +21,20 @@ def _screen(key,base='',prefs=(0,1)):
         if base: markup['inline_keyboard'].insert(0,[{'text':'До открытия ♡','web_app':{'url':base+'/'} }])
         return 'Зай, у меня для тебя кое-что есть. ♡\n\nПодарок откроется в день рождения. До встречи!',markup,None
     if key=='menu':
-        markup=kb([[('💌 Письмо','letter'),('♡ 19 причин','love')],[('🌷 Пожелания','wishes'),('📷 Фотоальбом','gallery')],[('🏡 Наше будущее','future'),('🎁 Обещание','promise')],[('🐾 Молли','molly'),('✨ Нежности','surprise')],[('🤍 Тепло','support'),('🗝 Три ключа','quest')],[('💖 Самое главное послание','final')],[('🔔 Уведомления','settings'),('💌 Открытка','card')],[(REPEAT,'welcome')]])
+        markup=kb([[('🎂 Твой день','birthday'),('📷 Наши моменты','moments')],[('💌 Письма','letters'),('🏡 Наше будущее','dreams')],[('💖 Самое главное послание','final')],[('🔔 Настройки','settings')]])
         if base: markup['inline_keyboard'].insert(0,[web_button(base)])
-        return '<b>Для моей Юли</b>\n───── ♡ ─────\n19 лет · Твой день\n\nОткрой то, что хочется. Всё это для тебя, зай.',markup,None
+        return '<b>Для моей Юли ♡</b>\n───── ♡ ─────\n17 декабря · Глава 19\n\nЗай, это твой маленький мир. Открывай главы в любом порядке или начни с подарка.\n<i>От Кирилла, с любовью.</i>',markup,None
+    if key in ('birthday','moments','letters','dreams'):
+        groups={
+            'birthday':('Твой день рождения',[[('🌷 19 пожеланий','wishes'),('♡ 19 причин','love')],[('✨ Нежности','surprise'),('💌 Открытка','card')]]),
+            'moments':('Наши моменты',[[('📷 Фотоальбом','gallery'),('🐾 Молли','molly')]]),
+            'letters':('Письма от Кирилла',[[('💌 Письмо','letter'),('♡ 19 причин','love')],[('💖 Главное послание','final')]]),
+            'dreams':('Наше будущее',[[('🏡 Краснодар','future'),('🎁 Обещание','promise')],[('🤍 Тепло','support'),('🗝 Три ключа','quest')]])}
+        title,rows=groups[key]; markup=kb(rows+[home])
+        if base:
+            links={'birthday':[('🎂 Загадать желание','cake'),('🎁 Сюрпризы','boxes'),('🌷 Собрать букет','bouquet')],'moments':[('▷ Маленький фильм','film')],'letters':[('💌 Секретная открытка','scratch')],'dreams':[]}
+            markup['inline_keyboard'][:0]=[[{'text':t,'web_app':{'url':base+'/?open='+v}}] for t,v in links[key]]
+        return f'<b>{title} ♡</b>\n\nВыбери, чего хочется сейчас, зай.',markup,None
     if key=='welcome':
         markup=kb([[('Начать ➜','letter')],home]);
         if base: markup['inline_keyboard'].insert(0,[web_button(base)])
@@ -54,14 +65,14 @@ def _screen(key,base='',prefs=(0,1)):
     return text,kb(rows),photo
 def screen(key,base='',prefs=(0,1)):
     if key=='help':
-        return '<b>Твой путеводитель ♡</b>\n\n/menu — вернуться к подарку.\n/settings — настроить уведомления.\n/card — личная открытка.\n\nНажимай кнопки, чтобы переходить между главами.',kb([[('🏠 Главное меню','menu')],[('🔔 Настройки','settings')]]),card_path('help')
+        return '<b>Твой путеводитель ♡</b>\n\n/menu — вернуть красивую панель вниз чата.\n/settings — настроить уведомления.\n/card — личная открытка.\n\nНажимай кнопки под фото — экран меняется на месте. Кнопка «Подарок ♡» возле поля ввода открывает Mini App.',kb([[('🏠 Главное меню','menu')],[('🔔 Настройки','settings')]]),card_path('help')
     if key=='card':
         return '<b>Личная открытка ♡</b>\n\nОдин конверт, только для тебя.',kb([[(MENU,'menu')]]),card_path('card')
     t,markup,photo=_screen(key,base,prefs)
     family=key.split(':',1)[0]
     if family=='gallery': name=f'gallery-{photo}'
     elif family=='s': name='surprise'
-    else: name=family
+    else: name={'birthday':'wishes','moments':'gallery-0','letters':'letter','dreams':'future'}.get(family,family)
     return t,markup,card_path(name)
 class APIError(Exception):
     def __init__(self,code,description='',retry=0): super().__init__(description); self.code=code; self.retry=retry
@@ -107,52 +118,97 @@ class AiogramAPI:
         def dump(x): return x.model_dump(mode='json',exclude_none=True,by_alias=True) if hasattr(x,'model_dump') else x
         return [dump(x) for x in result] if isinstance(result,list) else dump(result)
 class Service:
-    def __init__(self,cfg,db,api): self.cfg=cfg; self.db=db; self.api=api; self.locks={}; self.retry_until={}
+    def __init__(self,cfg,db,api): self.cfg=cfg; self.db=db; self.api=api; self.locks={}; self.retry_until={}; self.photo_ids={}
     def lock(self,uid): return self.locks.setdefault(uid,asyncio.Lock())
+    def remember_photo(self,path,result):
+        if isinstance(path,Path) and isinstance(result,dict):
+            photos=result.get('photo') or []
+            if photos and photos[-1].get('file_id'): self.photo_ids[path]=photos[-1]['file_id']
+    async def with_photo(self,method,path,**args):
+        path=photo_path(path)
+        cached=self.photo_ids.get(path)
+        def payload(value):
+            if method=='sendPhoto': return {**args,'photo':value}
+            return {**args,'media':{**args['media'],'media':value}}
+        try: result=await self.api.call(method,**payload(cached or path))
+        except APIError as e:
+            # Retry a rejected cached identifier once, never an ambiguous network error.
+            if not cached or e.code!=400 or not any(x in str(e).lower() for x in ('file_id','file identifier','file reference','wrong file','file not found')): raise
+            self.photo_ids.pop(path,None)
+            result=await self.api.call(method,**payload(path))
+        self.remember_photo(path,result)
+        return result
     async def send(self,uid,text,markup=None,photo=None,html=False):
         args={'chat_id':uid,'protect_content':True}
         if markup: args['reply_markup']=markup
         if html: args['parse_mode']='HTML'
-        if photo is not None: return await self.api.call('sendPhoto',**args,photo=photo_path(photo),caption=text)
+        if photo is not None: return await self.with_photo('sendPhoto',photo,**args,caption=text)
         return await self.api.call('sendMessage',**args,text=text)
+    async def retire_panel(self,uid,mid):
+        if not mid: return
+        try: await self.api.call('deleteMessage',chat_id=uid,message_id=mid)
+        except Exception:
+            try: await self.clear(uid,mid)
+            except Exception: log.warning('Could not retire previous panel')
+    async def remove_old_keyboard(self,uid):
+        if self.db.keyboard_migrated(uid): return False
+        await self.send(uid,'♡ Для моей Юли. Подарок — в меню ниже.',reply())
+        self.db.mark_keyboard_migrated(uid)
+        return True
     async def clear(self,uid,mid):
         if not mid: return
         try: await self.api.call('editMessageReplyMarkup',chat_id=uid,message_id=mid,reply_markup={'inline_keyboard':[]})
         except APIError as e:
             if e.code not in (400,403): raise
-    async def show(self,uid,key,old=None,custom=None):
+    def record_screen(self,uid,key):
+        self.db.visit(uid,key)
+        if not self.cfg.unlocked(uid): return
+        family,_,idx=key.partition(':')
+        if family=='love' and idx:
+            self.db.complete(uid,key)
+        elif family=='gallery' and idx==str(len(PHOTO_NAMES)-1):
+            self.db.complete(uid,'gallery')
+        elif family in ('letter','wishes','future','promise','molly','quest','final'):
+            pages=SECTIONS[family][1]
+            if int(idx or 0)==len(pages)-1: self.db.complete(uid,family)
+    async def show(self,uid,key,old=None,custom=None,fresh=False):
         text,markup,photo=custom or screen(key,self.cfg.base,self.db.prefs(uid))
         # Never reveal personal photos or texts on pre-birthday utility screens.
         if not self.cfg.unlocked(uid): photo=card_path('waiting' if key=='waiting' else 'guide')
+        if key=='love' and self.cfg.unlocked(uid):
+            seen=set(self.db.progress(uid)); count=sum(f'love:{i}' in seen for i in range(len(REASONS)))
+            text+=f'\n\nОткрыто: {count} из 19 ♡'
+            for row in markup['inline_keyboard']:
+                for button in row:
+                    if button.get('callback_data') in seen: button['text']=button['text'].replace('♡','✓',1)
         previous=self.db.active(uid); art=photo.name
-        if previous:
+        if previous and not fresh:
             try:
                 args={'chat_id':uid,'message_id':previous,'reply_markup':markup}
                 if self.db.active_card(uid)==art:
                     await self.api.call('editMessageCaption',**args,caption=text,parse_mode='HTML')
                 else:
-                    await self.api.call('editMessageMedia',**args,media={'type':'photo','media':photo,'caption':text,'parse_mode':'HTML'})
-                self.db.set_active(uid,previous,art); self.db.visit(uid,key); return
+                    await self.with_photo('editMessageMedia',photo,**args,media={'type':'photo','caption':text,'parse_mode':'HTML'})
+                self.db.set_active(uid,previous,art); self.record_screen(uid,key); return
             except APIError as e:
                 desc=str(e).lower()
                 if 'message is not modified' in desc:
-                    self.db.set_active(uid,previous,art); self.db.visit(uid,key); return
+                    self.db.set_active(uid,previous,art); self.record_screen(uid,key); return
                 # Replace only when Telegram explicitly rejects editing this message.
                 if e.code!=400 or not any(x in desc for x in ('message to edit not found',"message can't be edited",'message cannot be edited','message_id_invalid','message is not a media message','there is no media','there is no caption','there is no photo')): raise
         msg=await self.send(uid,text,markup,photo,True)
-        self.db.set_active(uid,msg['message_id'],art); self.db.visit(uid,key)
-        try: await self.clear(uid,previous)
-        except Exception: log.warning('Could not clear previous panel buttons')
-    async def card(self,uid):
+        self.db.set_active(uid,msg['message_id'],art); self.record_screen(uid,key)
+        if previous and previous!=msg['message_id']: await self.retire_panel(uid,previous)
+    async def card(self,uid,fresh=False):
         if not self.cfg.base:
-            await self.show(uid,'card',custom=('Открытка появится после подключения HTTPS-домена Railway.',kb([[(MENU,'menu')]]),card_path('card'))); return
+            await self.show(uid,'card',custom=('Открытка появится после подключения HTTPS-домена Railway.',kb([[(MENU,'menu')]]),card_path('card')),fresh=fresh); return
         nonce=self.db.issue_link(uid)
-        await self.show(uid,'card',custom=('<b>Личная открытка в браузере ♡</b>\n\nСсылка действует 15 минут и открывается один раз. Не пересылай её.',{'inline_keyboard':[[{'text':'Открыть в браузере','url':self.cfg.base+'/card#'+nonce}],[web_button(self.cfg.base,'/card')],[{'text':MENU,'callback_data':'menu'}]]},card_path('card')))
+        await self.show(uid,'card',custom=('<b>Личная открытка в браузере ♡</b>\n\nСсылка действует 15 минут и открывается один раз. Не пересылай её.',{'inline_keyboard':[[{'text':'Открыть в браузере','url':self.cfg.base+'/card#'+nonce}],[web_button(self.cfg.base,'/card')],[{'text':MENU,'callback_data':'menu'}]]},card_path('card')),fresh=fresh)
     async def delivery(self,event,uid,markup=None):
         if self.retry_until.get(event.key,0)>time.monotonic() or not self.db.claim(event.key): return False
         art=event.photo
         if event.key.startswith('birthday:'):
-            name={'midnight':'welcome','morning':'wishes','molly':'molly','evening':'love','night':'final'}.get(event.key.rsplit(':',1)[-1])
+            name={'midnight':'welcome','morning':'wishes','molly':'molly','evening':'love','night':'final','bouquet':'wishes','film':'gallery-0','closing':'final'}.get(event.key.rsplit(':',1)[-1])
             if name: art=card_path(name)
         try: await self.send(uid,event.text,markup,art)
         except APIError as e:
@@ -170,7 +226,10 @@ class Service:
             daily,birthday=self.db.prefs(uid)
             for event in due_events(self.cfg,now,daily,birthday):
                 markup=kb([[(MENU,'menu')]])
-                if self.cfg.base: markup['inline_keyboard'].insert(0,[web_button(self.cfg.base)])
+                if self.cfg.base:
+                    target={'morning':'cake','bouquet':'bouquet','molly':'molly','film':'film','evening':'love','night':'scratch','closing':'final'}.get(event.key.rsplit(':',1)[-1])
+                    button=web_button(self.cfg.base) if not target else {'text':'🎀 Открыть сюрприз','web_app':{'url':self.cfg.base+'/?open='+target}}
+                    markup['inline_keyboard'].insert(0,[button])
                 await self.delivery(event,uid,markup)
     async def handle(self,update):
         q=update.get('callback_query'); m=update.get('message') if not q else q.get('message')
@@ -180,8 +239,10 @@ class Service:
             if q: await self.api.call('answerCallbackQuery',callback_query_id=q['id'],text='Недоступно')
             return
         if q:
-            await self.api.call('answerCallbackQuery',callback_query_id=q['id'])
-            async with self.lock(uid): await self.callback(uid,q,m)
+            async with self.lock(uid):
+                stale=q.get('data','') not in ('menu','settings') and not q.get('data','').startswith('admin:') and self.db.active(uid)!=m['message_id']
+                await self.api.call('answerCallbackQuery',callback_query_id=q['id'],**({'text':'Это старая карточка. Открой /menu ♡'} if stale else {}))
+                if not stale: await self.callback(uid,q,m)
         else:
             async with self.lock(uid): await self.message(uid,m)
     async def callback(self,uid,q,m):
@@ -200,33 +261,32 @@ class Service:
             _,key,value=data.split(':');
             if key in ('daily','birthday') and value in ('0','1'): self.db.pref(uid,key,value=='1'); await self.show(uid,'settings',mid)
             return
-        if data=='settings': await self.show(uid,'settings',mid); return
-        if not self.cfg.unlocked(uid): await self.show(uid,'waiting'); return
+        if data=='settings': await self.show(uid,'settings',mid,fresh=self.db.active(uid)!=mid); return
+        if not self.cfg.unlocked(uid): await self.show(uid,'waiting',fresh=self.db.active(uid)!=mid); return
         if data!='menu' and self.db.active(uid)!=mid: return
         if data=='card': await self.card(uid); return
-        try: await self.show(uid,data,mid)
+        try: await self.show(uid,data,mid,fresh=data=='menu' and self.db.active(uid)!=mid)
         except (KeyError,ValueError,IndexError): await self.show(uid,'menu')
     async def message(self,uid,m):
         text=m.get('text',''); cmd=text.split(maxsplit=1)[0].split('@')[0] if text.strip() else ''
+        previous=self.db.active(uid)
+        fresh=bool(previous and m['message_id']>previous)
+        legacy=text in (MENU,OPEN,REPEAT)
+        if cmd=='/start' or (uid==self.cfg.admin and cmd=='/test') or legacy:
+            migrated=await self.remove_old_keyboard(uid)
+            fresh=fresh or migrated
+            try: await self.configure_chat(uid)
+            except Exception: log.warning('Chat menu setup deferred')
         if cmd=='/start':
             already=self.db.started(uid); self.db.start(uid); unlocked=self.cfg.unlocked(uid)
-            if not already or not self.db.active(uid):
-                await self.send(uid,'♡ Для моей Юли' if unlocked else 'Сюрприз почти готов. ♡',reply())
-                try: await self.configure_chat(uid)
-                except Exception: log.warning('Chat menu setup deferred')
             key='waiting' if not unlocked else ('menu' if already or (uid==self.cfg.girl and self.cfg.now().date()==self.cfg.day) else 'welcome')
-            await self.show(uid,key); return
+            await self.show(uid,key,fresh=fresh); return
         if uid==self.cfg.admin:
             if cmd=='/admin':
-                status=f'Юля: {self.db.status(self.cfg.girl)}\nMini App: {self.cfg.base or "домен не задан"}\nВремя: {self.cfg.when.isoformat()}\nФото: {len(PHOTO_NAMES)}\nДоставки: {self.db.deliveries()}'
-                await self.show(uid,'admin',custom=('<b>Панель Кирилла</b>\n\n'+escape(status[:720])+'\n\n/test — безопасный тест\n/send текст — реальное сообщение\n/resend — подтверждение отправки',kb([[('Тестовый подарок','welcome')],[(MENU,'menu')]]),card_path('admin'))); return
+                status=f'Юля: {self.db.status(self.cfg.girl)}\nMini App: {self.cfg.base or "домен не задан"}\nВремя: {self.cfg.when.isoformat()}\nФото: {len(PHOTO_NAMES)}\nДоставки: {self.db.deliveries()} '
+                await self.show(uid,'admin',custom=('<b>Панель Кирилла · Birthday 19</b>\n\n'+escape(status[:720])+'\n\n/test — безопасный тест\n/send текст — реальное сообщение\n/resend — подтверждение отправки',kb([[('Тестовый подарок','welcome')],[(MENU,'menu')]]),card_path('admin')),fresh=fresh); return
             if cmd=='/test':
-                self.db.start(uid)
-                if not self.db.active(uid):
-                    await self.send(uid,'Тестовый режим. Юля ничего не получит.',reply())
-                    try: await self.configure_chat(uid)
-                    except Exception: log.warning('Chat menu setup deferred')
-                await self.show(uid,'welcome'); return
+                self.db.start(uid); await self.show(uid,'welcome',fresh=fresh); return
             if cmd=='/send':
                 payload=text.partition(' ')[2].strip()
                 if not payload or len(payload)>4000 or not self.db.started(self.cfg.girl): await self.send(uid,'Нужен текст до 4000 символов и /start Юли.'); return
@@ -235,14 +295,22 @@ class Service:
                     ok=await self.delivery(event,self.cfg.girl)
                 await self.send(uid,'Отправлено.' if ok else 'Не отправлено. Проверь /admin.'); return
             if cmd=='/resend': await self.send(uid,'Отправить Юле реальное поздравление?',kb([[('Подтвердить','admin:resend')],[('Отмена','admin:cancel')]])); return
-        if cmd=='/help': await self.show(uid,'help'); return
-        if cmd=='/settings': await self.show(uid,'settings'); return
-        if not self.cfg.unlocked(uid): await self.show(uid,'waiting'); return
-        if cmd=='/card': await self.card(uid); return
-        if text==OPEN: await self.show(uid,'menu'); return
-        if text==REPEAT: await self.show(uid,'welcome'); return
-        key=cmd.lstrip('/')
-        await self.show(uid,key if key in SECTIONS or key=='menu' else 'menu')
+        if cmd=='/help': await self.show(uid,'help',fresh=fresh); return
+        if cmd=='/settings': await self.show(uid,'settings',fresh=fresh); return
+        if not legacy and cmd not in {'/'+k for k,_ in COMMANDS}: return
+        if not self.cfg.unlocked(uid): await self.show(uid,'waiting',fresh=fresh)
+        elif cmd=='/card': await self.card(uid,fresh=fresh)
+        elif text==REPEAT: await self.show(uid,'welcome',fresh=fresh)
+        elif text==OPEN:
+            # Old text buttons cannot launch an authenticated Mini App themselves.
+            await self.show(uid,'menu',fresh=fresh)
+        else:
+            key=cmd.lstrip('/')
+            await self.show(uid,key if key in SECTIONS else 'menu',fresh=fresh)
+        if legacy:
+            # Remove only the obsolete navigation tap, never ordinary messages or commands.
+            try: await self.api.call('deleteMessage',chat_id=uid,message_id=m['message_id'])
+            except Exception: log.info('Legacy navigation message could not be removed')
     async def configure_chat(self,uid):
         # A newly-created bot may not know a private chat until its first /start.
         if uid==self.cfg.admin:
@@ -267,6 +335,7 @@ class Service:
                 updates=await self.api.call('getUpdates',offset=offset,timeout=25,allowed_updates=['message','callback_query'])
                 for update in updates:
                     try: await self.handle(update)
+                    except APIError as e: log.warning('Update failed (id=%s): Telegram API %s',update.get('update_id'),e.code)
                     except Exception as e: log.warning('Update failed (id=%s): %s',update.get('update_id'),type(e).__name__)
                     offset=update['update_id']+1; self.db.save_offset(offset)
             except APIError as e:

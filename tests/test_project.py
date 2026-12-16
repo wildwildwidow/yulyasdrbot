@@ -44,7 +44,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([x.key.split(':')[-1] for x in due_events(self.cfg,w,0,1)],['midnight']); self.assertEqual([x.key.split(':')[-1] for x in due_events(self.cfg,w+timedelta(hours=13,minutes=19),0,1)],['midnight','molly']); self.assertEqual(due_events(self.cfg,w+timedelta(days=1),0,1),[])
         self.assertEqual(due_events(self.cfg,w,0,0),[]); self.assertEqual(len(due_events(self.cfg,w+timedelta(days=1,hours=19,minutes=19),1,1)),1)
     def test_all_callback_targets(self):
-        keys=['menu','waiting','welcome','settings','help','card','love','surprise','gallery']+list(SECTIONS)+[f'{k}:{i}' for k,(_,a) in SECTIONS.items() for i in range(len(a))]+[f'gallery:{i}' for i in range(8)]+[f's:{i}:{j}' for i,a in enumerate(SURPRISES) for j in range(len(a))]
+        keys=['menu','waiting','welcome','settings','help','card','love','surprise','gallery','birthday','moments','letters','dreams']+list(SECTIONS)+[f'{k}:{i}' for k,(_,a) in SECTIONS.items() for i in range(len(a))]+[f'gallery:{i}' for i in range(8)]+[f's:{i}:{j}' for i,a in enumerate(SURPRISES) for j in range(len(a))]
         for k in keys:
             with self.subTest(k=k):
                 t,markup,p=screen(k,self.cfg.base); self.assertTrue(t); self.assertLessEqual(len(t),1024 if p is not None else 4096)
@@ -99,6 +99,59 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.api.fail=RuntimeError('network'); await self.s.tick(w+timedelta(hours=9)); self.assertIn('uncertain',self.db.deliveries().values()); self.api.fail=None; before=len(self.api.sent(22)); await self.s.tick(w+timedelta(hours=9)); self.assertEqual(len(self.api.sent(22)),before)
     async def test_manual_send_and_resend(self):
         self.db.start(22); await self.s.handle(message(11,'/send Привет',mid=99)); await self.s.handle(message(11,'/send Привет',mid=99)); self.assertEqual(len(self.api.sent(22)),1); await self.s.handle(message(11,'/resend')); mid=self.api.mid; await self.s.handle(callback(11,'admin:resend',mid)); await self.s.handle(callback(11,'admin:resend',mid)); self.assertEqual(len(self.api.sent(22)),2)
+    async def test_migrate_old_panel_and_keyboard(self):
+        self.db.start(22); self.db.set_active(22,40,'menu.jpg'); self.api.mid=50
+        await self.s.handle(message(22,'/start',mid=50)); active=self.db.active(22)
+        self.assertGreater(active,50); self.assertTrue(self.db.keyboard_migrated(22))
+        self.assertIn(('deleteMessage',{'chat_id':22,'message_id':40}),self.api.calls)
+        self.assertEqual(self.api.sent(22)[0]['reply_markup'],{'remove_keyboard':True})
+        self.assertEqual(self.api.sent(22)[-1]['photo'],card_path('menu'))
+        self.s=Service(self.cfg,Store(self.cfg.path),self.api); self.api.mid=60
+        await self.s.handle(message(22,'/menu',mid=60)); current=self.db.active(22)
+        self.assertGreater(current,60); self.assertNotEqual(current,active)
+        self.assertEqual(sum(x.get('reply_markup')=={'remove_keyboard':True} for x in self.api.sent(22)),1)
+        count=len(self.api.sent(22))
+        await self.s.handle(callback(22,'letter',current)); await self.s.handle(callback(22,'menu',current))
+        self.assertEqual(self.db.active(22),current); self.assertEqual(len(self.api.sent(22)),count)
+    async def test_legacy_keyboard_recovery_and_stale_toast(self):
+        self.db.start(22); self.db.set_active(22,10,'menu.jpg'); self.api.mid=20
+        await self.s.handle(message(22,OPEN,mid=20)); current=self.db.active(22)
+        self.assertGreater(current,20); self.assertIn(('deleteMessage',{'chat_id':22,'message_id':20}),self.api.calls)
+        self.assertTrue(self.api.sent(22)[-1]['reply_markup']['inline_keyboard'][0][0]['web_app'])
+        await self.s.handle(callback(22,'letter',10)); self.assertEqual(self.db.active(22),current)
+        self.assertIn('старая карточка',self.api.calls[-1][1]['text'])
+        calls=len(self.api.calls); await self.s.handle(message(22,'обычное сообщение',mid=99)); self.assertEqual(len(self.api.calls),calls)
+    async def test_notification_menu_reanchors_without_deleting_notification(self):
+        await self.s.handle(message(22,'/start')); old=self.db.active(22)
+        await self.s.tick(self.cfg.when); notification=self.api.mid
+        await self.s.handle(callback(22,'menu',notification)); active=self.db.active(22)
+        self.assertGreater(active,notification); self.assertIn(('deleteMessage',{'chat_id':22,'message_id':old}),self.api.calls)
+        self.assertNotIn(('deleteMessage',{'chat_id':22,'message_id':notification}),self.api.calls)
+    async def test_failed_fresh_panel_preserves_old_panel(self):
+        await self.s.handle(message(22,'/start')); old=self.db.active(22); self.api.fail=APIError(429,'retry',1)
+        with self.assertRaises(APIError): await self.s.handle(message(22,'/menu',mid=99))
+        self.assertEqual(self.db.active(22),old); self.assertFalse(any(m=='deleteMessage' for m,_ in self.api.calls))
+    async def test_photo_id_cache_and_invalid_reference_fallback(self):
+        class PhotoAPI(FakeAPI):
+            async def call(self,method,**args):
+                value=args.get('photo') or (args.get('media') or {}).get('media')
+                if value=='cached-photo' and self.fail_cache:
+                    self.calls.append((method,args)); self.fail_cache=False; raise APIError(400,'wrong file identifier')
+                result=await super().call(method,**args)
+                if method in ('sendPhoto','editMessageMedia'):
+                    return {'message_id':self.mid,'photo':[{'file_id':'cached-photo'}]}
+                return result
+            fail_cache=False
+        api=PhotoAPI(); self.s=Service(self.cfg,self.db,api)
+        await self.s.show(22,'menu'); await self.s.show(22,'letter'); await self.s.show(22,'menu')
+        self.assertEqual(api.calls[-1][1]['media']['media'],'cached-photo')
+        api.fail_cache=True; await self.s.show(22,'letter')
+        self.assertEqual(api.calls[-1][1]['media']['media'],card_path('letter'))
+    async def test_shared_heart_progress(self):
+        await self.s.handle(message(22,'/start')); mid=self.db.active(22)
+        await self.s.handle(callback(22,'love',mid)); await self.s.handle(callback(22,'love:3',mid)); await self.s.handle(callback(22,'love',mid))
+        self.assertIn('love:3',self.db.progress(22)); self.assertIn('1 из 19',self.api.calls[-1][1]['caption'])
+        self.assertTrue(any(b['text']=='✓ 4' for row in self.api.calls[-1][1]['reply_markup']['inline_keyboard'] for b in row))
     async def test_setup_unknown_chat(self):
         class UnknownChat(FakeAPI):
             async def call(self,method,**args):
@@ -110,10 +163,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.db.active(11)); self.assertTrue(self.db.active(22))
     async def test_scheduled_art_without_panel_replacement(self):
         await self.s.handle(message(22,'/start')); mid=self.db.active(22); w=self.cfg.when
-        for hours,minutes,name in [(0,0,'welcome'),(9,0,'wishes'),(13,19,'molly'),(19,19,'love'),(22,0,'final')]:
+        for hours,minutes,name in [(0,0,'welcome'),(9,0,'wishes'),(11,19,'wishes'),(13,19,'molly'),(16,0,'gallery-0'),(19,19,'love'),(22,0,'final'),(23,50,'final')]:
             await self.s.tick(w+timedelta(hours=hours,minutes=minutes))
             self.assertEqual(self.api.sent(22)[-1]['photo'],card_path(name)); self.assertEqual(self.db.active(22),mid)
-        self.assertEqual(len([v for v in self.db.deliveries().values() if v=='sent']),5)
+        self.assertEqual(len([v for v in self.db.deliveries().values() if v=='sent']),8)
     async def test_setup(self):
         await self.s.setup(); self.assertEqual(len([x for x in self.api.calls if x[0]=='setMyCommands']),2); self.assertEqual(len([x for x in self.api.calls if x[0]=='setChatMenuButton']),2)
     async def test_http_transport(self):

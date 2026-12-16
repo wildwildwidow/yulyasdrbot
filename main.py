@@ -9,7 +9,7 @@ async def main():
     try:
         service=Service(cfg,db,api); await service.setup()
         runner=web.AppRunner(make_app(cfg,db),access_log=None); await runner.setup(); await web.TCPSite(runner,'0.0.0.0',cfg.port).start()
-        logging.info('Ready. Web port %s; domain configured: %s',cfg.port,bool(cfg.base))
+        logging.info('Ready Birthday 19 v4.0. Web port %s; domain configured: %s',cfg.port,bool(cfg.base))
         tasks=[asyncio.create_task(service.poll()),asyncio.create_task(service.scheduler())]
         await asyncio.gather(*tasks)
     finally:

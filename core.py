@@ -84,6 +84,12 @@ class Store:
         with self.db() as c:
             c.execute('INSERT INTO active VALUES(?,?) ON CONFLICT(id) DO UPDATE SET message=excluded.message',(uid,msg))
             c.execute('INSERT INTO active_art VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET message=excluded.message,card=excluded.card',(uid,msg,card))
+    def keyboard_migrated(self,uid):
+        with self.db() as c:
+            return c.execute('SELECT 1 FROM meta WHERE key=?',(f'inline_ui_v2:{uid}',)).fetchone() is not None
+    def mark_keyboard_migrated(self,uid):
+        with self.db() as c:
+            c.execute('INSERT OR IGNORE INTO meta VALUES(?,?)',(f'inline_ui_v2:{uid}','1'))
     def offset(self):
         with self.db() as c:
             r=c.execute("SELECT value FROM meta WHERE key='offset'").fetchone(); return int(r[0]) if r else 0
@@ -99,7 +105,7 @@ class Store:
         with self.db() as c:
             row=c.execute('UPDATE links SET used=1 WHERE nonce=? AND used=0 AND expires>=? RETURNING uid',(digest,now)).fetchone()
             return row[0] if row else None
-PROGRESS_KEYS={'opened','letter','wishes','future','promise','molly','final','gallery','quest'}|{f'love:{i}' for i in range(19)}
+PROGRESS_KEYS={'cake','film','scratch','opened','letter','wishes','future','promise','molly','final','gallery','quest'}|{f'love:{i}' for i in range(19)}|{f'flower:{i}' for i in range(19)}|{f'gift:{i}' for i in range(3)}
 def verify_init(raw,token,now=None):
     if not raw or len(raw)>16000: return None
     try:
@@ -121,7 +127,7 @@ def due_events(cfg,now,daily,birthday):
     result=[]
     if birthday:
         day=cfg.day; start=cfg.when; midnight=datetime.combine(day+timedelta(days=1),clock(0),cfg.tz)
-        slots=[(start,WELCOME,None,'midnight'),(datetime.combine(day,clock(9),cfg.tz),'Доброе утро, именинница. ♡ Надеюсь, сегодня у тебя будет много поводов улыбнуться. Загляни в свой подарок, когда захочешь.',None,'morning'),(datetime.combine(day,clock(13,19),cfg.tz),'У нас тут маленькое поздравление от самой ушастой участницы семьи. 🐾\n\n'+MOLLY,6,'molly'),(datetime.combine(day,clock(19,19),cfg.tz),'Зай, 19:19. Девятнадцать маленьких причин улыбнуться ждут тебя внутри подарка. А ещё один конверт — от меня, тебе.',None,'evening'),(datetime.combine(day,clock(22),cfg.tz),'Юля, с твоим днём ещё раз. Надеюсь, сегодня тебе было хотя бы чуть-чуть теплее. Пусть твои 19 принесут тебе много хорошего. Обнимаю. Твой Кирилл. ❤️',None,'night')]
+        slots=[(start,WELCOME,None,'midnight'),(datetime.combine(day,clock(9),cfg.tz),'Доброе утро, именинница. ♡ Надеюсь, сегодня у тебя будет много поводов улыбнуться. Загляни в свой подарок, когда захочешь.',None,'morning'),(datetime.combine(day,clock(11,19),cfg.tz),'Зай, держи девятнадцать цветочков. Собери свой маленький букет внутри подарка. ♡',None,'bouquet'),(datetime.combine(day,clock(13,19),cfg.tz),'У нас тут маленькое поздравление от самой ушастой участницы семьи. 🐾\n\n'+MOLLY,6,'molly'),(datetime.combine(day,clock(16),cfg.tz),'Юля, я собрал несколько наших кадров в маленький фильм. Посмотри, когда захочется. Я тебя люблю.',None,'film'),(datetime.combine(day,clock(19,19),cfg.tz),'Зай, 19:19. Девятнадцать звёзд с причинами моей любви ждут тебя внутри подарка. А ещё один конверт — от меня, тебе.',None,'evening'),(datetime.combine(day,clock(22),cfg.tz),'Зай, у меня для тебя осталась маленькая секретная открытка. Открой её, когда будет минутка. ♡',None,'night'),(datetime.combine(day,clock(23,50),cfg.tz),'Зай, вот и заканчивается твой день рождения. Очень надеюсь, что сегодня смог хотя бы немного тебя порадовать. Хочу, чтобы твои 19 были наполнены счастливыми моментами. Впереди ещё столько всего: мы с тобой, наши мечты и наша ушастая Молли. Очень люблю тебя, Юль. И не только сегодня. ❤️',None,'closing')]
         slots=sorted([s for s in slots if start<=s[0]<midnight],key=lambda s:s[0])
         for i,(due,text,photo,key) in enumerate(slots):
             # Primary message catches up until end of birthday; other slots expire at next slot.
