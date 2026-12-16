@@ -4,20 +4,24 @@ from aiohttp import ClientSession, ClientTimeout, FormData
 from core import *
 log=logging.getLogger(__name__)
 MENU='🏠 Главное меню'; REPEAT='❤️ Повторить поздравление'; OPEN='🎀 Открыть подарок'
-SECTIONS={'letter':('💌 Письмо от Кирилла',LETTER),'love':('♡ 19 причин любви',REASONS),'wishes':('🌷 19 пожеланий',WISHES),'future':('🏡 Наше будущее в Краснодаре',FUTURE),'promise':('🎁 Моё обещание тебе',PROMISE),'gallery':('📷 Наши фотографии',[]),'surprise':('✨ Маленькие сюрпризы',[]),'molly':('🐾 Привет от Молли',[MOLLY]),'final':('💖 Самое главное послание',FINAL),'support':('🤍 Когда хочется тепла',SUPPORT)}
+SECTIONS={'letter':('💌 Письмо от Кирилла',LETTER),'love':('♡ 19 причин любви',REASONS),'wishes':('🌷 19 пожеланий',WISHES),'future':('🏡 Наше будущее в Краснодаре',FUTURE),'promise':('🎁 Моё обещание тебе',PROMISE),'gallery':('📷 Наши фотографии',[]),'surprise':('✨ Маленькие сюрпризы',[]),'molly':('🐾 Привет от Молли',[MOLLY]),'quest':('🗝 Три ключа от будущего',[a+'\n\n'+b for a,b in QUEST]),'final':('💖 Самое главное послание',FINAL),'support':('🤍 Когда хочется тепла',SUPPORT)}
 SURPRISE_LABELS=['💌 Случайное послание','🌷 Букет','🤍 Виртуальные объятия','Обними меня','Напомни, как сильно ты меня любишь']
-COMMANDS=[('start','Начать'),('menu','Главное меню'),('help','Помощь'),('letter','Письмо от Кирилла'),('love','19 причин любви'),('wishes','19 пожеланий'),('future','Наше будущее'),('promise','Обещание'),('gallery','Фотоальбом'),('surprise','Сюрпризы'),('molly','Молли'),('final','Финальное послание'),('settings','Уведомления'),('card','Отдельная открытка')]
+COMMANDS=[('start','Начать'),('menu','Главное меню'),('help','Помощь'),('letter','Письмо от Кирилла'),('love','19 причин любви'),('wishes','19 пожеланий'),('future','Наше будущее'),('promise','Обещание'),('gallery','Фотоальбом'),('surprise','Сюрпризы'),('molly','Молли'),('quest','Три ключа от будущего'),('final','Финальное послание'),('settings','Уведомления'),('card','Отдельная открытка')]
 def kb(rows):
     return {'inline_keyboard':[[{'text':t,'callback_data':v} for t,v in row] for row in rows]}
 def web_button(base,path='/'):
     return {'text':'🎀 Открыть подарок' if path=='/' else '💌 Открытка', 'web_app':{'url':base+path}}
 def reply(): return {'keyboard':[[{'text':MENU},{'text':OPEN}],[{'text':REPEAT}]],'resize_keyboard':True,'is_persistent':True}
-def photo_path(i): return ROOT/'assets/photos'/PHOTO_NAMES[i]
-def screen(key,base='',prefs=(0,1)):
+def photo_path(i): return i if isinstance(i,Path) else ROOT/'assets/photos'/PHOTO_NAMES[i]
+def card_path(key): return ROOT/'assets/cards'/(key+'.jpg')
+def _screen(key,base='',prefs=(0,1)):
     home=[(MENU,'menu')]; back=[('⬅️ Назад','menu')]; photo=None
-    if key=='waiting': return 'Зай, у меня для тебя кое-что есть. ♡\n\nПодарок откроется в день рождения. До встречи!',kb([home]),None
+    if key=='waiting':
+        markup=kb([[('🔔 Настройки уведомлений','settings')],home])
+        if base: markup['inline_keyboard'].insert(0,[{'text':'До открытия ♡','web_app':{'url':base+'/'} }])
+        return 'Зай, у меня для тебя кое-что есть. ♡\n\nПодарок откроется в день рождения. До встречи!',markup,None
     if key=='menu':
-        markup=kb([[(title,k)] for k,(title,_) in SECTIONS.items()]+[[('🔔 Настройки нежностей','settings'),('Открытка в браузере','card')],[(REPEAT,'welcome')]])
+        markup=kb([[('💌 Письмо','letter'),('♡ 19 причин','love')],[('🌷 Пожелания','wishes'),('📷 Фотоальбом','gallery')],[('🏡 Наше будущее','future'),('🎁 Обещание','promise')],[('🐾 Молли','molly'),('✨ Нежности','surprise')],[('🤍 Тепло','support'),('🗝 Три ключа','quest')],[('💖 Самое главное послание','final')],[('🔔 Уведомления','settings'),('💌 Открытка','card')],[(REPEAT,'welcome')]])
         if base: markup['inline_keyboard'].insert(0,[web_button(base)])
         return '<b>Для моей Юли</b>\n───── ♡ ─────\n19 лет · Твой день\n\nОткрой то, что хочется. Всё это для тебя, зай.',markup,None
     if key=='welcome':
@@ -40,7 +44,7 @@ def screen(key,base='',prefs=(0,1)):
     if not 0<=i<len(pages): raise ValueError('page')
     rows=[[('⬅️ Назад',f'{section}:{i-1}' if i else ('love' if section=='love' else 'menu'))]]
     if i+1<len(pages): rows[0].append(('Дальше ➜',f'{section}:{i+1}'))
-    else: rows.append([('Продолжить ➜',{'letter':'love','love':'wishes','wishes':'gallery','future':'promise','promise':'molly','molly':'final','final':'welcome','support':'menu'}[section])])
+    else: rows.append([('Продолжить ➜',{'letter':'love','love':'wishes','wishes':'gallery','future':'promise','promise':'molly','molly':'quest','quest':'final','final':'welcome','support':'menu'}[section])])
     if section=='love': rows.append([('Все 19 причин','love')])
     rows.append(home)
     if section=='molly': photo=6
@@ -48,6 +52,17 @@ def screen(key,base='',prefs=(0,1)):
     text=f'<b>{title}</b> · {i+1}/{len(pages)}\n───── ♡ ─────\n\n{escape(pages[i])}'
     if photo is not None and len(text)>1000: photo=None
     return text,kb(rows),photo
+def screen(key,base='',prefs=(0,1)):
+    if key=='help':
+        return '<b>Твой путеводитель ♡</b>\n\n/menu — вернуться к подарку.\n/settings — настроить уведомления.\n/card — личная открытка.\n\nНажимай кнопки, чтобы переходить между главами.',kb([[('🏠 Главное меню','menu')],[('🔔 Настройки','settings')]]),card_path('help')
+    if key=='card':
+        return '<b>Личная открытка ♡</b>\n\nОдин конверт, только для тебя.',kb([[(MENU,'menu')]]),card_path('card')
+    t,markup,photo=_screen(key,base,prefs)
+    family=key.split(':',1)[0]
+    if family=='gallery': name=f'gallery-{photo}'
+    elif family=='s': name='surprise'
+    else: name=family
+    return t,markup,card_path(name)
 class APIError(Exception):
     def __init__(self,code,description='',retry=0): super().__init__(description); self.code=code; self.retry=retry
 class HTTPAPI:
@@ -57,10 +72,15 @@ class HTTPAPI:
     async def close(self):
         if self.session: await self.session.close()
     async def call(self,method,**args):
-        if isinstance(args.get('photo'),Path):
-            p=args.pop('photo'); form=FormData()
+        uploads={}
+        if isinstance(args.get('photo'),Path): uploads['photo']=args.pop('photo')
+        if isinstance(args.get('media'),dict) and isinstance(args['media'].get('media'),Path):
+            args['media']=dict(args['media']); uploads['card_file']=args['media']['media']; args['media']['media']='attach://card_file'
+        if uploads:
+            form=FormData()
             for k,v in args.items(): form.add_field(k,json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list,bool)) else str(v))
-            form.add_field('photo',p.read_bytes(),filename=p.name,content_type='image/jpeg'); kwargs={'data':form}
+            for name,p in uploads.items(): form.add_field(name,p.read_bytes(),filename=p.name,content_type='image/jpeg')
+            kwargs={'data':form}
         else: kwargs={'json':args}
         async with self.session.post(self.base+'/'+method,**kwargs) as r:
             data=await r.json(content_type=None)
@@ -74,9 +94,11 @@ class AiogramAPI:
     async def close(self): await self.bot.session.close()
     async def call(self,method,**args):
         import aiogram.methods as methods
-        from aiogram.types import FSInputFile
+        from aiogram.types import FSInputFile, InputMediaPhoto
         from aiogram.exceptions import TelegramBadRequest,TelegramForbiddenError,TelegramRetryAfter,TelegramNotFound,TelegramUnauthorizedError,TelegramConflictError
         if isinstance(args.get('photo'),Path): args['photo']=FSInputFile(args['photo'])
+        if isinstance(args.get('media'),dict) and isinstance(args['media'].get('media'),Path):
+            args['media']=InputMediaPhoto(**{**args['media'],'media':FSInputFile(args['media']['media'])})
         cls=getattr(methods,method[0].upper()+method[1:])
         try: result=await self.bot(cls(**args))
         except TelegramRetryAfter as e: raise APIError(429,e.message,e.retry_after) from None
@@ -98,26 +120,41 @@ class Service:
         try: await self.api.call('editMessageReplyMarkup',chat_id=uid,message_id=mid,reply_markup={'inline_keyboard':[]})
         except APIError as e:
             if e.code not in (400,403): raise
-    async def show(self,uid,key,old=None):
-        text,markup,photo=screen(key,self.cfg.base,self.db.prefs(uid))
-        previous=self.db.active(uid)
-        if old and old==previous and photo is None:
+    async def show(self,uid,key,old=None,custom=None):
+        text,markup,photo=custom or screen(key,self.cfg.base,self.db.prefs(uid))
+        # Never reveal personal photos or texts on pre-birthday utility screens.
+        if not self.cfg.unlocked(uid): photo=card_path('waiting' if key=='waiting' else 'guide')
+        previous=self.db.active(uid); art=photo.name
+        if previous:
             try:
-                await self.api.call('editMessageText',chat_id=uid,message_id=old,text=text,parse_mode='HTML',reply_markup=markup)
-                self.db.visit(uid,key); return
+                args={'chat_id':uid,'message_id':previous,'reply_markup':markup}
+                if self.db.active_card(uid)==art:
+                    await self.api.call('editMessageCaption',**args,caption=text,parse_mode='HTML')
+                else:
+                    await self.api.call('editMessageMedia',**args,media={'type':'photo','media':photo,'caption':text,'parse_mode':'HTML'})
+                self.db.set_active(uid,previous,art); self.db.visit(uid,key); return
             except APIError as e:
-                if 'message is not modified' in str(e): self.db.visit(uid,key); return
-                if e.code!=400: raise
+                desc=str(e).lower()
+                if 'message is not modified' in desc:
+                    self.db.set_active(uid,previous,art); self.db.visit(uid,key); return
+                # Replace only when Telegram explicitly rejects editing this message.
+                if e.code!=400 or not any(x in desc for x in ('message to edit not found',"message can't be edited",'message cannot be edited','message_id_invalid','message is not a media message','there is no media','there is no caption','there is no photo')): raise
         msg=await self.send(uid,text,markup,photo,True)
-        self.db.set_active(uid,msg['message_id']); self.db.visit(uid,key)
-        await self.clear(uid,previous)
+        self.db.set_active(uid,msg['message_id'],art); self.db.visit(uid,key)
+        try: await self.clear(uid,previous)
+        except Exception: log.warning('Could not clear previous panel buttons')
     async def card(self,uid):
-        if not self.cfg.base: await self.send(uid,'Открытка появится после подключения HTTPS-домена Railway.'); return
+        if not self.cfg.base:
+            await self.show(uid,'card',custom=('Открытка появится после подключения HTTPS-домена Railway.',kb([[(MENU,'menu')]]),card_path('card'))); return
         nonce=self.db.issue_link(uid)
-        await self.send(uid,'Личная открытка в браузере. Ссылка действует 15 минут и открывается один раз. Не пересылай её. ♡',{'inline_keyboard':[[{'text':'Открыть в браузере','url':self.cfg.base+'/card#'+nonce}],[web_button(self.cfg.base,'/card')]]})
+        await self.show(uid,'card',custom=('<b>Личная открытка в браузере ♡</b>\n\nСсылка действует 15 минут и открывается один раз. Не пересылай её.',{'inline_keyboard':[[{'text':'Открыть в браузере','url':self.cfg.base+'/card#'+nonce}],[web_button(self.cfg.base,'/card')],[{'text':MENU,'callback_data':'menu'}]]},card_path('card')))
     async def delivery(self,event,uid,markup=None):
         if self.retry_until.get(event.key,0)>time.monotonic() or not self.db.claim(event.key): return False
-        try: await self.send(uid,event.text,markup,event.photo)
+        art=event.photo
+        if event.key.startswith('birthday:'):
+            name={'midnight':'welcome','morning':'wishes','molly':'molly','evening':'love','night':'final'}.get(event.key.rsplit(':',1)[-1])
+            if name: art=card_path(name)
+        try: await self.send(uid,event.text,markup,art)
         except APIError as e:
             if e.code==429:
                 self.retry_until[event.key]=time.monotonic()+max(e.retry,1); self.db.release(event.key); return False
@@ -132,7 +169,8 @@ class Service:
             now=now or self.cfg.now()
             daily,birthday=self.db.prefs(uid)
             for event in due_events(self.cfg,now,daily,birthday):
-                markup={'inline_keyboard':[[web_button(self.cfg.base)]]} if self.cfg.base else kb([[('Открыть меню','menu')]])
+                markup=kb([[(MENU,'menu')]])
+                if self.cfg.base: markup['inline_keyboard'].insert(0,[web_button(self.cfg.base)])
                 await self.delivery(event,uid,markup)
     async def handle(self,update):
         q=update.get('callback_query'); m=update.get('message') if not q else q.get('message')
@@ -164,21 +202,31 @@ class Service:
             return
         if data=='settings': await self.show(uid,'settings',mid); return
         if not self.cfg.unlocked(uid): await self.show(uid,'waiting'); return
-        if data=='card': await self.card(uid); return
         if data!='menu' and self.db.active(uid)!=mid: return
+        if data=='card': await self.card(uid); return
         try: await self.show(uid,data,mid)
         except (KeyError,ValueError,IndexError): await self.show(uid,'menu')
     async def message(self,uid,m):
         text=m.get('text',''); cmd=text.split(maxsplit=1)[0].split('@')[0] if text.strip() else ''
         if cmd=='/start':
             already=self.db.started(uid); self.db.start(uid); unlocked=self.cfg.unlocked(uid)
-            await self.send(uid,'♡ Для моей Юли' if unlocked else 'Сюрприз почти готов. ♡',reply())
+            if not already or not self.db.active(uid):
+                await self.send(uid,'♡ Для моей Юли' if unlocked else 'Сюрприз почти готов. ♡',reply())
+                try: await self.configure_chat(uid)
+                except Exception: log.warning('Chat menu setup deferred')
             key='waiting' if not unlocked else ('menu' if already or (uid==self.cfg.girl and self.cfg.now().date()==self.cfg.day) else 'welcome')
             await self.show(uid,key); return
         if uid==self.cfg.admin:
             if cmd=='/admin':
-                await self.send(uid,f'Юля: {self.db.status(self.cfg.girl)}\nMini App: {self.cfg.base or "домен не задан"}\nВремя: {self.cfg.when.isoformat()}\nФото: {len(PHOTO_NAMES)}\nДоставки: {self.db.deliveries()}\n/test — пройти подарок на себе\n/send текст — реальное сообщение\n/resend — подтверждение реальной отправки'); return
-            if cmd=='/test': self.db.start(uid); await self.send(uid,'Тестовый режим. Юля ничего не получит.',reply()); await self.show(uid,'welcome'); return
+                status=f'Юля: {self.db.status(self.cfg.girl)}\nMini App: {self.cfg.base or "домен не задан"}\nВремя: {self.cfg.when.isoformat()}\nФото: {len(PHOTO_NAMES)}\nДоставки: {self.db.deliveries()}'
+                await self.show(uid,'admin',custom=('<b>Панель Кирилла</b>\n\n'+escape(status[:720])+'\n\n/test — безопасный тест\n/send текст — реальное сообщение\n/resend — подтверждение отправки',kb([[('Тестовый подарок','welcome')],[(MENU,'menu')]]),card_path('admin'))); return
+            if cmd=='/test':
+                self.db.start(uid)
+                if not self.db.active(uid):
+                    await self.send(uid,'Тестовый режим. Юля ничего не получит.',reply())
+                    try: await self.configure_chat(uid)
+                    except Exception: log.warning('Chat menu setup deferred')
+                await self.show(uid,'welcome'); return
             if cmd=='/send':
                 payload=text.partition(' ')[2].strip()
                 if not payload or len(payload)>4000 or not self.db.started(self.cfg.girl): await self.send(uid,'Нужен текст до 4000 символов и /start Юли.'); return
@@ -187,26 +235,31 @@ class Service:
                     ok=await self.delivery(event,self.cfg.girl)
                 await self.send(uid,'Отправлено.' if ok else 'Не отправлено. Проверь /admin.'); return
             if cmd=='/resend': await self.send(uid,'Отправить Юле реальное поздравление?',kb([[('Подтвердить','admin:resend')],[('Отмена','admin:cancel')]])); return
-        if cmd=='/help': await self.send(uid,'/start — начать, /menu — меню, /settings — уведомления. Подарок откроется в день рождения. ♡',reply()); return
+        if cmd=='/help': await self.show(uid,'help'); return
         if cmd=='/settings': await self.show(uid,'settings'); return
         if not self.cfg.unlocked(uid): await self.show(uid,'waiting'); return
         if cmd=='/card': await self.card(uid); return
-        if text==OPEN:
-            if self.cfg.base: await self.send(uid,'Твой подарок, зай. ♡',{'inline_keyboard':[[web_button(self.cfg.base)]]}); return
-            await self.show(uid,'menu'); return
+        if text==OPEN: await self.show(uid,'menu'); return
         if text==REPEAT: await self.show(uid,'welcome'); return
         key=cmd.lstrip('/')
         await self.show(uid,key if key in SECTIONS or key=='menu' else 'menu')
+    async def configure_chat(self,uid):
+        # A newly-created bot may not know a private chat until its first /start.
+        if uid==self.cfg.admin:
+            commands=[{'command':k,'description':v} for k,v in COMMANDS]
+            try:
+                await self.api.call('setMyCommands',commands=commands+[{'command':'admin','description':'Панель Кирилла'},{'command':'test','description':'Безопасный тест'},{'command':'resend','description':'Повторная отправка'}],scope={'type':'chat','chat_id':uid})
+            except APIError as e:
+                if e.code not in (400,403): raise
+        if self.cfg.base:
+            try: await self.api.call('setChatMenuButton',chat_id=uid,menu_button={'type':'web_app','text':'Подарок ♡','web_app':{'url':self.cfg.base}})
+            except APIError as e:
+                if e.code not in (400,403): raise
     async def setup(self):
         await self.api.call('deleteWebhook',drop_pending_updates=False)
         commands=[{'command':k,'description':v} for k,v in COMMANDS]
         await self.api.call('setMyCommands',commands=commands,scope={'type':'all_private_chats'})
-        await self.api.call('setMyCommands',commands=commands+[{'command':'admin','description':'Панель Кирилла'},{'command':'test','description':'Безопасный тест'},{'command':'resend','description':'Повторная отправка'}],scope={'type':'chat','chat_id':self.cfg.admin})
-        if self.cfg.base:
-            for uid in (self.cfg.admin,self.cfg.girl):
-                try: await self.api.call('setChatMenuButton',chat_id=uid,menu_button={'type':'web_app','text':'Подарок ♡','web_app':{'url':self.cfg.base}})
-                except APIError as e:
-                    if e.code not in (400,403): raise
+        for uid in (self.cfg.admin,self.cfg.girl): await self.configure_chat(uid)
     async def poll(self):
         offset=self.db.offset()
         while True:

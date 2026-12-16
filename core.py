@@ -37,6 +37,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY, daily INTEGER DEFAULT 0, birthday INTEGER DEFAULT 1);
             CREATE TABLE IF NOT EXISTS web_progress(id INTEGER, item TEXT, PRIMARY KEY(id,item));
             CREATE TABLE IF NOT EXISTS active(id INTEGER PRIMARY KEY, message INTEGER);
+            CREATE TABLE IF NOT EXISTS active_art(id INTEGER PRIMARY KEY, message INTEGER, card TEXT);
             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
             CREATE TABLE IF NOT EXISTS links(nonce TEXT PRIMARY KEY, uid INTEGER, expires INTEGER, used INTEGER DEFAULT 0);
             ''')
@@ -75,8 +76,14 @@ class Store:
     def active(self,uid):
         with self.db() as c:
             r=c.execute('SELECT message FROM active WHERE id=?',(uid,)).fetchone(); return r[0] if r else None
-    def set_active(self,uid,msg):
-        with self.db() as c: c.execute('INSERT INTO active VALUES(?,?) ON CONFLICT(id) DO UPDATE SET message=excluded.message',(uid,msg))
+    def active_card(self,uid):
+        with self.db() as c:
+            row=c.execute('SELECT a.card FROM active_art a JOIN active b ON a.id=b.id AND a.message=b.message WHERE a.id=?',(uid,)).fetchone()
+            return row[0] if row else None
+    def set_active(self,uid,msg,card=None):
+        with self.db() as c:
+            c.execute('INSERT INTO active VALUES(?,?) ON CONFLICT(id) DO UPDATE SET message=excluded.message',(uid,msg))
+            c.execute('INSERT INTO active_art VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET message=excluded.message,card=excluded.card',(uid,msg,card))
     def offset(self):
         with self.db() as c:
             r=c.execute("SELECT value FROM meta WHERE key='offset'").fetchone(); return int(r[0]) if r else 0

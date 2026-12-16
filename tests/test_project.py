@@ -13,10 +13,11 @@ def signed(uid,token,when=None):
     fields={'auth_date':str(int(time.time() if when is None else when)),'user':json.dumps({'id':uid},separators=(',',':')),'query_id':'test'}
     msg='\n'.join(f'{k}={v}' for k,v in sorted(fields.items())); fields['hash']=hmac.new(hmac.digest(b'WebAppData',token.encode(),'sha256'),msg.encode(),hashlib.sha256).hexdigest(); return urlencode(fields)
 class FakeAPI:
-    def __init__(self): self.calls=[]; self.mid=0; self.fail=None
+    def __init__(self): self.calls=[]; self.mid=0; self.fail=None; self.edit_fail=None
     async def call(self,method,**args):
         self.calls.append((method,args))
         if self.fail and method in ('sendMessage','sendPhoto'): raise self.fail
+        if self.edit_fail and method in ('editMessageMedia','editMessageCaption'): raise self.edit_fail
         if method in ('sendMessage','sendPhoto'): self.mid+=1; return {'message_id':self.mid}
         return True
     def sent(self,uid): return [args for method,args in self.calls if method in ('sendMessage','sendPhoto') and args['chat_id']==uid]
@@ -43,11 +44,11 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([x.key.split(':')[-1] for x in due_events(self.cfg,w,0,1)],['midnight']); self.assertEqual([x.key.split(':')[-1] for x in due_events(self.cfg,w+timedelta(hours=13,minutes=19),0,1)],['midnight','molly']); self.assertEqual(due_events(self.cfg,w+timedelta(days=1),0,1),[])
         self.assertEqual(due_events(self.cfg,w,0,0),[]); self.assertEqual(len(due_events(self.cfg,w+timedelta(days=1,hours=19,minutes=19),1,1)),1)
     def test_all_callback_targets(self):
-        keys=['menu','waiting','welcome','settings','love','surprise','gallery']+list(SECTIONS)+[f'{k}:{i}' for k,(_,a) in SECTIONS.items() for i in range(len(a))]+[f'gallery:{i}' for i in range(8)]+[f's:{i}:{j}' for i,a in enumerate(SURPRISES) for j in range(len(a))]
+        keys=['menu','waiting','welcome','settings','help','card','love','surprise','gallery']+list(SECTIONS)+[f'{k}:{i}' for k,(_,a) in SECTIONS.items() for i in range(len(a))]+[f'gallery:{i}' for i in range(8)]+[f's:{i}:{j}' for i,a in enumerate(SURPRISES) for j in range(len(a))]
         for k in keys:
             with self.subTest(k=k):
                 t,markup,p=screen(k,self.cfg.base); self.assertTrue(t); self.assertLessEqual(len(t),1024 if p is not None else 4096)
-                if p is not None: self.assertTrue(photo_path(p).is_file())
+                self.assertIsInstance(p,Path); self.assertTrue(p.is_file()); self.assertGreater(p.stat().st_size,1000)
                 for row in markup['inline_keyboard']:
                     for button in row:
                         if 'callback_data' in button:
@@ -68,7 +69,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_routes_and_preferences(self):
         await self.s.handle(message(22,'/start'))
         await self.s.handle(message(22,'/menu')); mid=self.db.active(22)
-        await self.s.handle(callback(22,'gallery',mid)); photo_mid=self.db.active(22); self.assertNotEqual(mid,photo_mid); count=len(self.api.sent(22)); await self.s.handle(callback(22,'gallery:1',mid)); self.assertEqual(len(self.api.sent(22)),count)
+        await self.s.handle(callback(22,'gallery',mid)); photo_mid=self.db.active(22); self.assertEqual(mid,photo_mid); count=len(self.api.sent(22)); await self.s.handle(callback(22,'gallery:1',mid)); self.assertEqual(len(self.api.sent(22)),count); self.assertEqual(self.db.active_card(22),'gallery-1.jpg')
         for i in range(1,8): await self.s.handle(callback(22,f'gallery:{i}',self.db.active(22)))
         await self.s.handle(message(22,'/settings')); await self.s.handle(callback(22,'pref:daily:1',self.db.active(22))); self.assertEqual(self.db.prefs(22),(1,1)); await self.s.handle(callback(22,'pref:daily:0',self.db.active(22))); self.assertEqual(self.db.prefs(22),(0,1))
         for k,(_,arr) in SECTIONS.items():
@@ -76,21 +77,58 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             for i in range(len(arr)): await self.s.handle(callback(22,f'{k}:{i}',self.db.active(22)))
         for i,arr in enumerate(SURPRISES):
             for j in range(len(arr)): await self.s.handle(callback(22,f's:{i}:{j}',self.db.active(22)))
-        await self.s.handle(callback(22,'invalid',self.db.active(22))); self.assertEqual(self.db.status(22)[1],'menu')
+        await self.s.handle(callback(22,'invalid',self.db.active(22))); self.assertEqual(self.db.status(22)[1],'menu'); self.assertEqual(self.db.active(22),mid); self.assertEqual(len(self.api.sent(22)),count)
+    async def test_same_message_repeated_restart_and_repair(self):
+        await self.s.handle(message(22,'/start')); mid=self.db.active(22); count=len(self.api.sent(22))
+        await self.s.handle(message(22,'/letter')); await self.s.handle(callback(22,'letter:1',mid)); await self.s.handle(callback(22,'letter:1',mid)); await self.s.handle(message(22,'/start')); await self.s.handle(message(22,'/card'))
+        self.assertEqual(self.db.active(22),mid); self.assertEqual(len(self.api.sent(22)),count)
+        self.assertTrue(any(m=='editMessageCaption' for m,_ in self.api.calls)); self.assertTrue(any(m=='editMessageMedia' for m,_ in self.api.calls))
+        self.s=Service(self.cfg,Store(self.cfg.path),self.api); await self.s.handle(message(22,'/menu')); self.assertEqual(self.db.active(22),mid)
+        self.api.edit_fail=APIError(400,'Bad Request: message is not modified'); await self.s.handle(message(22,'/menu')); self.assertEqual(len(self.api.sent(22)),count)
+        self.api.edit_fail=APIError(429,'retry',1)
+        with self.assertRaises(APIError): await self.s.show(22,'letter')
+        self.assertEqual(len(self.api.sent(22)),count); self.assertEqual(self.db.status(22)[1],'menu')
+        self.api.edit_fail=APIError(400,'Bad Request: message to edit not found'); await self.s.handle(message(22,'/menu')); self.assertNotEqual(self.db.active(22),mid); self.assertEqual(len(self.api.sent(22)),count+1)
+        self.api.edit_fail=None; current=self.db.active(22); await self.s.handle(callback(22,'letter',mid)); self.assertEqual(self.db.active(22),current); self.assertEqual(self.db.status(22)[1],'menu')
+    async def test_waiting_covers_private_and_admin(self):
+        self.cfg.when=self.cfg.now()+timedelta(days=2); await self.s.handle(message(22,'/start')); mid=self.db.active(22)
+        self.assertEqual(self.db.active_card(22),'waiting.jpg'); await self.s.handle(message(22,'/settings')); self.assertEqual(self.db.active_card(22),'guide.jpg'); await self.s.handle(message(22,'/help')); self.assertEqual(self.db.active_card(22),'guide.jpg'); self.assertEqual(self.db.active(22),mid)
+        await self.s.handle(message(11,'/test')); await self.s.handle(message(11,'/admin')); self.assertEqual(self.db.active_card(11),'admin.jpg'); self.assertEqual(self.db.active(22),mid)
     async def test_delivery_retry_and_uncertain(self):
         w=self.cfg.when; await self.s.tick(w); self.assertEqual(self.api.sent(22),[]); self.db.start(22); self.api.fail=APIError(429,'retry',1); await self.s.tick(w); self.assertEqual(self.db.deliveries(),{}); self.api.fail=None; self.s.retry_until.clear(); await self.s.tick(w); before=len(self.api.sent(22)); self.s=Service(self.cfg,Store(self.cfg.path),self.api); await self.s.tick(w); self.assertEqual(len(self.api.sent(22)),before)
         self.api.fail=RuntimeError('network'); await self.s.tick(w+timedelta(hours=9)); self.assertIn('uncertain',self.db.deliveries().values()); self.api.fail=None; before=len(self.api.sent(22)); await self.s.tick(w+timedelta(hours=9)); self.assertEqual(len(self.api.sent(22)),before)
     async def test_manual_send_and_resend(self):
         self.db.start(22); await self.s.handle(message(11,'/send Привет',mid=99)); await self.s.handle(message(11,'/send Привет',mid=99)); self.assertEqual(len(self.api.sent(22)),1); await self.s.handle(message(11,'/resend')); mid=self.api.mid; await self.s.handle(callback(11,'admin:resend',mid)); await self.s.handle(callback(11,'admin:resend',mid)); self.assertEqual(len(self.api.sent(22)),2)
+    async def test_setup_unknown_chat(self):
+        class UnknownChat(FakeAPI):
+            async def call(self,method,**args):
+                if method=='setChatMenuButton' or method=='setMyCommands' and args.get('scope',{}).get('type')=='chat':
+                    raise APIError(400,'Bad Request: chat not found')
+                return await super().call(method,**args)
+        api=UnknownChat(); service=Service(self.cfg,self.db,api)
+        await service.setup(); await service.handle(message(11,'/start')); await service.handle(message(22,'/start'))
+        self.assertTrue(self.db.active(11)); self.assertTrue(self.db.active(22))
+    async def test_scheduled_art_without_panel_replacement(self):
+        await self.s.handle(message(22,'/start')); mid=self.db.active(22); w=self.cfg.when
+        for hours,minutes,name in [(0,0,'welcome'),(9,0,'wishes'),(13,19,'molly'),(19,19,'love'),(22,0,'final')]:
+            await self.s.tick(w+timedelta(hours=hours,minutes=minutes))
+            self.assertEqual(self.api.sent(22)[-1]['photo'],card_path(name)); self.assertEqual(self.db.active(22),mid)
+        self.assertEqual(len([v for v in self.db.deliveries().values() if v=='sent']),5)
     async def test_setup(self):
         await self.s.setup(); self.assertEqual(len([x for x in self.api.calls if x[0]=='setMyCommands']),2); self.assertEqual(len([x for x in self.api.calls if x[0]=='setChatMenuButton']),2)
     async def test_http_transport(self):
         async def handler(r):
             if r.content_type.startswith('multipart'):
-                form=await r.post(); self.assertEqual(form['chat_id'],'22'); self.assertGreater(len(form['photo'].file.read()),100); return web.json_response({'ok':True,'result':{'message_id':3}})
+                form=await r.post(); self.assertEqual(form['chat_id'],'22'); 
+                if 'media' in form:
+                    media=json.loads(form['media']); self.assertEqual(media['media'],'attach://card_file'); self.assertEqual(media['type'],'photo'); self.assertEqual(media['caption'],'hello'); self.assertEqual(form['card_file'].file.read(),card_path('letter').read_bytes())
+                else: self.assertGreater(len(form['photo'].file.read()),100)
+                return web.json_response({'ok':True,'result':{'message_id':3}})
             payload=await r.json(); return web.json_response({'ok':True,'result':payload})
         app=web.Application();app.router.add_post('/{method}',handler); server=TestServer(app); await server.start_server(); api=HTTPAPI(self.cfg.token,str(server.make_url('/')).rstrip('/')); await api.open()
-        try: self.assertEqual(await api.call('sendMessage',chat_id=22,text='hi'),{'chat_id':22,'text':'hi'}); self.assertEqual((await api.call('sendPhoto',chat_id=22,photo=photo_path(0)))['message_id'],3)
+        try:
+            self.assertEqual(await api.call('sendMessage',chat_id=22,text='hi'),{'chat_id':22,'text':'hi'}); self.assertEqual((await api.call('sendPhoto',chat_id=22,photo=photo_path(0)))['message_id'],3)
+            self.assertEqual((await api.call('editMessageMedia',chat_id=22,message_id=3,media={'type':'photo','media':card_path('letter'),'caption':'hello'}))['message_id'],3)
         finally: await api.close();await server.close()
 class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_main_lifecycle(self):
@@ -115,6 +153,16 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         for i in range(8):
             r=await self.client.get(f'/api/photo/{i}',headers=self.auth(22)); self.assertEqual(await r.read(),photo_path(i).read_bytes())
         self.assertEqual((await self.client.get('/api/photo/8',headers=self.auth(22))).status,404); self.assertEqual((await self.client.get('/assets/photos/01-yulia.jpg')).status,404)
+    async def test_private_section_covers(self):
+        for name in ('welcome','menu','letter','love','wishes','future','promise','molly','surprise','support','quest','final','settings','card'):
+            url='/api/cover/'+name
+            self.assertEqual((await self.client.get(url)).status,401)
+            self.assertEqual((await self.client.get(url,headers=self.auth(33))).status,401)
+            r=await self.client.get(url,headers=self.auth(22)); self.assertEqual(r.status,200); self.assertEqual(await r.read(),card_path(name).read_bytes()); self.assertEqual(r.headers['Cache-Control'],'no-store')
+        self.assertEqual((await self.client.get('/api/cover/admin',headers=self.auth(22))).status,404)
+        self.assertEqual((await self.client.get('/assets/cards/letter.jpg')).status,404)
+        self.cfg.when=self.cfg.now()+timedelta(days=1)
+        self.assertEqual((await self.client.get('/api/cover/letter',headers=self.auth(22))).status,403)
     async def test_lock_and_admin(self):
         self.cfg.when=self.cfg.now()+timedelta(days=1); r=await self.client.get('/api/data',headers=self.auth(22)); self.assertTrue((await r.json())['locked']); self.assertEqual((await self.client.get('/api/photo/0',headers=self.auth(22))).status,403); self.assertFalse((await (await self.client.get('/api/data',headers=self.auth(11))).json())['locked'])
     async def test_progress_and_prefs(self):

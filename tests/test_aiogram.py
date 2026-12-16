@@ -15,5 +15,5 @@ class AiogramSchemaTests(unittest.IsolatedAsyncioTestCase):
             methods=[]
         with tempfile.TemporaryDirectory() as d:
             cfg=config(Path(d)/'db');api=AiogramAPI(cfg.token);api.bot=FakeBot();s=Service(cfg,Store(cfg.path),api)
-            await s.setup();await s.send(22,'test',reply());await s.send(22,'test',photo=0);await s.show(22,'menu');await s.show(22,'letter',1);await api.call('getUpdates',offset=0,timeout=25,allowed_updates=['message','callback_query'])
-            self.assertIn('SendPhoto',api.bot.methods);self.assertIn('SetMyCommands',api.bot.methods);self.assertIn('EditMessageText',api.bot.methods)
+            await s.setup();await s.send(22,'test',reply());await s.send(22,'test',photo=0);await s.show(22,'menu');await s.show(22,'letter',1);await s.show(22,'letter:1',1);await api.call('getUpdates',offset=0,timeout=25,allowed_updates=['message','callback_query'])
+            self.assertIn('SendPhoto',api.bot.methods);self.assertIn('SetMyCommands',api.bot.methods);self.assertIn('EditMessageMedia',api.bot.methods);self.assertIn('EditMessageCaption',api.bot.methods)

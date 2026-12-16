@@ -65,5 +65,10 @@ def make_app(cfg,db):
         except ValueError: raise web.HTTPNotFound()
         if not 0<=i<len(PHOTO_NAMES): raise web.HTTPNotFound()
         return web.FileResponse(ROOT/'assets/photos'/PHOTO_NAMES[i])
-    app.add_routes([web.get('/',shell),web.get('/card',shell),web.get('/static/{name}',asset),web.get('/health',health),web.post('/api/exchange',exchange),web.get('/api/data',data),web.post('/api/progress',progress),web.post('/api/prefs',prefs),web.get('/api/photo/{idx}',photo)])
+    async def cover(r):
+        user(r)
+        name=r.match_info['name']
+        if name not in {'welcome','menu','letter','love','wishes','future','promise','molly','surprise','support','quest','final','settings','card'}: raise web.HTTPNotFound()
+        return web.FileResponse(ROOT/'assets/cards'/(name+'.jpg'))
+    app.add_routes([web.get('/',shell),web.get('/card',shell),web.get('/static/{name}',asset),web.get('/health',health),web.post('/api/exchange',exchange),web.get('/api/data',data),web.post('/api/progress',progress),web.post('/api/prefs',prefs),web.get('/api/photo/{idx}',photo),web.get('/api/cover/{name}',cover)])
     return app
